@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         GeoFS Type11 Radar Track - Live Radar
-// @version      2.29
+// @version      2.30
 // @description  Type11 Radar Track の後部レーダー席の画面に、実際に飛んでいる他プレイヤーの位置を映す。検索して選んだ機体の情報を、近くにいる同じアドオン入りの SAM Car / SAM Track へ送る。発射機は受信した目標の方向へ自動で向き、このアドオンを入れている人だけを狙ってミサイルを1発ずつ撃てる。命中された人は、やり直すまで自分の機体のエンジンと操縦が止まる（設定 HIT_EFFECT で無効にできる）。狙われた人にはロックオン警報とミサイル接近警報が出る（Extra Vehicles Add-on Loader と一緒に使う）
 // @match        https://geo-fs.com/geofs.php*
 // @match        https://*.geo-fs.com/geofs.php*
@@ -82,7 +82,7 @@
     // ミサイルを1発撃つキー（SAM Car / SAM Track）。"" で無効（画面のボタンでも撃てる）
     const FIRE_KEY = "l";
 
-    // 兵装を積む機体(MQ-9 / A-10C / F-35B / F-22)のキー。相手をロック → もう一度で発射、Shift + このキーでロック解除
+    // 兵装を積む機体(MQ-9 / A-10C / F-35B / F-22 / F-16)のキー。相手をロック → もう一度で発射、Shift + このキーでロック解除
     //   ロックできる相手が複数ある時はリストが出る。行のクリックでロック、ロック前の Shift + このキーで次の候補へ。"" で無効（画面のボタンでも操作できる）
     const STRIKE_KEY = "u";
     // 兵装を切り替えるキー（2種類以上積める機体）。"" で無効（画面のボタンでも切り替えられる）
@@ -99,7 +99,8 @@
     //   nav    : true なら航法ポッド。これがある機体では、付けていないとオートパイロットを使えない
     //   aimPod : true なら照準ポッド。これがある機体では、付けていないと相手をロックできない（GPS誘導爆弾の座標の照準はできる）
     //   model  : パイロンと弾のモデル（原点と向きは機体のモデルと同じ）
-    //   mounts : この順に使う。node = モデルの中の弾のノード名（使うと消える）, pos = その中心の位置[右, 前, 上](m), pylon = 付いているパイロンの番号
+    //   mounts : この順に使う。node = モデルの中の弾のノード名（使うと消える）, pos = その中心の位置[右, 前, 上](m), pylon = 付いているパイロンの番号（無ければ、いつも付いている）
+    //            with = (任意) 弾と一緒に出したり消したりするノード
     //   racks  : (任意) 弾と一緒に付け外しするラック。bit = 通信で使う番号（変えない）
     //   load   : (任意) 最初の搭載。左翼の端から順に、weapons の番号（0から）か -1（なし）。付けると「搭載設定」で変えられる
     //   added  : (任意) 後から増えた装備 { パイロンの番号: weapons の番号 }。前の版で保存した搭載設定に付け足す
@@ -249,6 +250,80 @@
                     ]
                 }
             ]
+        },
+        {
+            // F-16。パイロンは左から 1 = 左の翼端, 2〜4 = 左翼, 5 = 航法ポッド, 6 = 中央（増槽）, 7 = 照準ポッド, 8〜10 = 右翼, 11 = 右の翼端
+            id: "7", load: [0, 1, 3, 2, 5, 4, 6, 2, 3, 1, 0],
+            weapons: [
+                {
+                    label: "AIM-120", short: "120", missile: "aim120", air: true, speed: 300,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/ammoaim120f16c1.glb",
+                    mounts: [       // 外側から左右交互
+                        { pylon: 11, node: "円柱.004", pos: [5.3948, -0.7344, 0.2036] },
+                        { pylon: 1, node: "円柱.003", pos: [-5.3827, -0.7347, 0.1919] },
+                        { pylon: 10, node: "円柱.006", pos: [4.563, -0.9013, -0.2971] },
+                        { pylon: 2, node: "円柱.005", pos: [-4.559, -0.9013, -0.2971] },
+                        { pylon: 9, node: "円柱.002", pos: [3.6193, -0.9013, -0.2971] },
+                        { pylon: 3, node: "円柱.001", pos: [-3.6155, -0.9013, -0.2971] }
+                    ]
+                },
+                {
+                    label: "AIM-9", short: "9", missile: "aim9", air: true, speed: 300,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/ammoaim9f16c1.glb",
+                    mounts: [
+                        { pylon: 11, node: "円柱.005", pos: [5.3785, -1.2334, 0.1878] },
+                        { pylon: 1, node: "円柱.004", pos: [-5.3675, -1.2332, 0.1938] },
+                        { pylon: 10, node: "円柱.002", pos: [4.5664, -1.2496, -0.2792] },
+                        { pylon: 2, node: "円柱.001", pos: [-4.5599, -1.2496, -0.2792] },
+                        { pylon: 9, node: "オブジェクト.001", pos: [3.6197, -1.0256, -0.2931] },
+                        { pylon: 3, node: "オブジェクト", pos: [-3.6127, -1.0256, -0.2931] }
+                    ]
+                },
+                {
+                    label: "GBU-10", short: "10", missile: "gbu10", bomb: true,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/ammogbu10f16c1.glb",
+                    mounts: [
+                        { pylon: 9, node: "球.002", pos: [3.6212, -0.3059, -0.3933] },
+                        { pylon: 3, node: "球.015", pos: [-3.6139, -0.3059, -0.3933] },
+                        { pylon: 8, node: "球.003", pos: [2.0791, 0.1548, -0.477] },
+                        { pylon: 4, node: "球.001", pos: [-2.1602, 0.1548, -0.477] }
+                    ]
+                },
+                {
+                    label: "GBU-31", short: "31", missile: "gbu31", bomb: true, gps: true,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/ammogbu31f16c1.glb",
+                    mounts: [
+                        { pylon: 9, node: "立方体.002", pos: [3.6205, -1.1225, -0.4149] },
+                        { pylon: 3, node: "立方体.016", pos: [-3.6146, -1.1225, -0.4149] },
+                        { pylon: 8, node: "立方体.022", pos: [2.0812, -0.1955, -0.4972] },
+                        { pylon: 4, node: "立方体.001", pos: [-2.1634, -0.1955, -0.4972] }
+                    ]
+                },
+                {
+                    label: "増槽", short: "槽", store: true,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/tankfuelf16c1.glb",
+                    mounts: [
+                        { pylon: 6, node: "円柱.002", with: ["立方体.010", "立方体.015"], pos: [0, -0.9269, -1.326] },
+                        { pylon: 4, node: "円柱.001", with: ["立方体.008", "立方体.009"], pos: [-2.1534, 0.269, -0.715] },
+                        { pylon: 8, node: "円柱", with: ["立方体", "立方体.001"], pos: [2.0918, 0.269, -0.715] }
+                    ]
+                },
+                {
+                    label: "航法ポッド", short: "航", store: true, nav: true,      // AN/AAQ-13
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/podaaq13f16c1.glb",
+                    mounts: [{ pylon: 5, node: "円柱.035", pos: [-0.7099, 2.6577, -0.8967] }]
+                },
+                {
+                    label: "照準ポッド", short: "照", store: true, aimPod: true,   // AN/AAQ-33
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/podaaq33f16c1.glb",
+                    mounts: [{ pylon: 7, node: "円柱.036", with: ["立方体.039"], pos: [0.6578, 2.5853, -1.0448] }]
+                },
+                {
+                    label: "パイロン", store: true,       // いつも付いている
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/pylonf16c1.glb",
+                    mounts: [{ node: "立方体.006", pos: [0, -1.0161, -0.0149] }]
+                }
+            ]
         }
     ];
     // 誘導爆弾。correct = 落下予想地点と目標の誤差をどれだけ縮めるか（0.5 = 50%。誤差80mなら、目標から40mの所に落ちる）
@@ -270,7 +345,7 @@
     const AIR_REV = 222;        // どの機体の空対空ミサイルでも受け付ける版。これより古い相手には、SAM のミサイルとして知らせる（命中すると同じようにエンジンと操縦が止まる）
     const nounOf = (kind) => isBomb(kind) ? "爆弾" : "ミサイル";
     const BLAST_REV = 220;      // 狙った相手以外や、離れた車両への被害が効く版
-    const REV = 229;            // 通信で知らせる、このアドオンの版
+    const REV = 230;            // 通信で知らせる、このアドオンの版
     // maxKm = ロックできる距離, maxSec = 飛べる時間, reloadSec = 全弾撃った後の再装填の時間, flare = フレアでそらせるか
     const AGM = { maxKm: 10, maxSec: 60, reloadSec: 20, flare: false };
     // 車輪があって翼が無い機体は、自動で地上車両とみなす。それで見分けられない車両のIDをここに足す（例: "1234"）
@@ -840,7 +915,7 @@
     function diagnose() {
         const out = [], put = (k, f) => { let x; try { x = f(); } catch (e) { x = "エラー: " + e.message; } out.push(k + ": " + x); };
         const ac = geofs.aircraft.instance;
-        put("アドオン", () => "2.29" + " 被弾の影響=" + HIT_EFFECT);
+        put("アドオン", () => "2.30" + " 被弾の影響=" + HIT_EFFECT);
         put("GeoFS", () => geofs.version + " / Cesium " + Cesium.VERSION + " / " + location.host + location.pathname + location.search);
         put("ブラウザ", () => navigator.userAgent);
         put("機体", () => ac.aircraftRecord.name + " / ID " + ac.aircraftRecord.id + " / " + ac.fullPath);
@@ -2017,13 +2092,14 @@
             u.row.replaceChildren(...u.cells.map(x => x.b));
             const pod = (k) => k >= 0 && (conf.weapons[k].nav || conf.weapons[k].aimPod);
             const only = (w, n) => u.mk(w.label + "だけ", () => setLoad(conf.load.map((k, i) => pod(k) ? k : fits(conf, i).includes(n) ? n : -1)));       // ポッドは残す
-            u.sets.replaceChildren(u.mk("標準", () => setLoad(conf.load.slice())), ...conf.weapons.map((w, n) => pod(n) ? "" : only(w, n)).filter(Boolean), u.mk("全部外す", () => setLoad(conf.load.map(() => -1))));
+            u.sets.replaceChildren(u.mk("標準", () => setLoad(conf.load.slice())), ...conf.weapons.map((w, n) => pod(n) || !w.mounts.some(m => m.pylon) ? "" : only(w, n)).filter(Boolean), u.mk("全部外す", () => setLoad(conf.load.map(() => -1))));
         }
         const ready = conf.weapons.map((w, n) => armed(n));
         u.cells.forEach((x, i) => {
             const n = strike.load[i], on = n >= 0, w = on && conf.weapons[n];
             const left = on ? w.mounts.filter((m, j) => m.pylon === i + 1 && ready[n][j]).length : 0;
             x.what.textContent = on ? w.short : "-";
+            x.what.style.fontSize = on && w.short.length > 2 && conf.load.length > 8 ? "10px" : "13px";       // 「120」が枠に収まるように
             x.num.textContent = on && !w.store ? "×" + left : "\u00a0";
             x.b.title = "パイロン" + (i + 1) + ": " + (on ? w.label + (w.store ? "" : " 残り" + left) : "なし") + "（付けられるもの: " + fits(conf, i).map(q => conf.weapons[q].label).join(" / ") + "）";
             x.b.style.borderColor = on ? [COL.green, COL.orange, COL.cyan, COL.pick, "#9fb3b5", "#c79bff", "#c79bff"][n % 7] : "#1d4a4c";
@@ -2035,7 +2111,7 @@
     /* ---- 爆弾の照準 ---- */
     // 今落とした時の道筋。地上にいる・低すぎる時は null
     function solveDrop(ac, ground) {
-        const f = frameOf(candidateModels(ac)[0]), v = ac.rigidBody && ac.rigidBody.v_linearVelocity;
+        const f = ownFrame(ac), v = ac.rigidBody && ac.rigidBody.v_linearVelocity;
         if (!f || !numbers(v, 3) || ac.groundContact || ground === null) return null;
         const pos = onFrame(f, weapon().mounts[Math.max(0, armed().indexOf(true))].pos);
         const c = Cesium.Cartographic.fromCartesian(cart(pos)), lat = c.latitude / rad, lon = c.longitude / rad;
@@ -2237,6 +2313,13 @@
         if (!m || !isFinite(m[12]) || !m[12]) return null;
         return { right: V3m.unit([m[0], m[1], m[2]]), fwd: V3m.unit([m[4], m[5], m[6]]), up: V3m.unit([m[8], m[9], m[10]]), pos: [m[12], m[13], m[14]] };
     }
+    // 自機の向きと原点。機体を隠す視点（F-16 のコックピット・「コックピットなし」）では GeoFS がモデルの位置を更新しないので、機体の位置と姿勢から求める
+    function ownFrame(ac) {
+        const o = ac.object3d;
+        if (!o || o.visible !== false || !o.getWorldFrame) return frameOf(candidateModels(ac)[0]);
+        const lla = ac.llaLocation, ax = enuAxes(lla[0], lla[1]), [right, fwd, up] = o.getWorldFrame().map(v => V3m.unit(fromEnu(ax, v)));
+        return { right, fwd, up, pos: V3m.add(ecef(lla[0], lla[1], lla[2]), fromEnu(ax, o.worldPosition || [0, 0, 0]), 1) };
+    }
     const onFrame = (f, v) => V3m.add(V3m.add(V3m.add(f.pos, f.right, v[0]), f.fwd, v[1]), f.up, v[2]);
 
     // 空対空ミサイルの切り離し: 母機と同じ速さと向きに、下へ離れる分を足す。遅い時・地上では機首の向きへ出す
@@ -2248,7 +2331,7 @@
     }
 
     function launchMissile(ac, now) {
-        const air = !!weapon().air, t = lockable(strike.lock.id, ac.llaLocation, air), f = frameOf(candidateModels(ac)[0]);
+        const air = !!weapon().air, t = lockable(strike.lock.id, ac.llaLocation, air), f = ownFrame(ac);
         if (!t || !f) { releaseLock(); say("ロックが外れました"); return; }
         const i = armed().indexOf(true), pos = onFrame(f, weapon().mounts[i].pos);
         strike.loaded[strike.sel][i] = false; strike.lastShot = now;
@@ -2274,7 +2357,7 @@
     // w = 兵装, mask = 残っている弾, racks = 付いているラック
     function showLoaded(model, w, mask, racks) {
         try {
-            w.mounts.forEach((m, i) => setNode(model, m.node, !!(mask >> i & 1)));
+            w.mounts.forEach((m, i) => { for (const n of [m.node, ...(m.with || [])]) setNode(model, n, !!(mask >> i & 1)); });
             for (const x of w.racks || []) setNode(model, x.node, !!(racks >> x.bit & 1));
         } catch (e) { /* 読み込み中 */ }
     }
@@ -2967,7 +3050,7 @@
         try {
             if (!window.geofs || !window.multiplayer || !geofs.animation) return;
             if (!(geofs.aircraft && geofs.aircraft.instance && geofs.aircraft.instance.llaLocation)) return;
-            if (!started) { started = true; notify("v2.29 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
+            if (!started) { started = true; notify("v2.30 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
             hookUpdates();
             try { updateWarning(performance.now()); } catch (e) { if (!warnFailed) { warnFailed = true; console.error("[Type11 Live Radar] 警報", e); } }
             hookSend();
