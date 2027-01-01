@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         GeoFS Type11 Radar Track - Live Radar
-// @version      2.30
+// @version      2.32
 // @description  Type11 Radar Track の後部レーダー席の画面に、実際に飛んでいる他プレイヤーの位置を映す。検索して選んだ機体の情報を、近くにいる同じアドオン入りの SAM Car / SAM Track へ送る。発射機は受信した目標の方向へ自動で向き、このアドオンを入れている人だけを狙ってミサイルを1発ずつ撃てる。命中された人は、やり直すまで自分の機体のエンジンと操縦が止まる（設定 HIT_EFFECT で無効にできる）。狙われた人にはロックオン警報とミサイル接近警報が出る（Extra Vehicles Add-on Loader と一緒に使う）
 // @match        https://geo-fs.com/geofs.php*
 // @match        https://*.geo-fs.com/geofs.php*
@@ -345,7 +345,7 @@
     const AIR_REV = 222;        // どの機体の空対空ミサイルでも受け付ける版。これより古い相手には、SAM のミサイルとして知らせる（命中すると同じようにエンジンと操縦が止まる）
     const nounOf = (kind) => isBomb(kind) ? "爆弾" : "ミサイル";
     const BLAST_REV = 220;      // 狙った相手以外や、離れた車両への被害が効く版
-    const REV = 230;            // 通信で知らせる、このアドオンの版
+    const REV = 232;            // 通信で知らせる、このアドオンの版
     // maxKm = ロックできる距離, maxSec = 飛べる時間, reloadSec = 全弾撃った後の再装填の時間, flare = フレアでそらせるか
     const AGM = { maxKm: 10, maxSec: 60, reloadSec: 20, flare: false };
     // 車輪があって翼が無い機体は、自動で地上車両とみなす。それで見分けられない車両のIDをここに足す（例: "1234"）
@@ -915,7 +915,7 @@
     function diagnose() {
         const out = [], put = (k, f) => { let x; try { x = f(); } catch (e) { x = "エラー: " + e.message; } out.push(k + ": " + x); };
         const ac = geofs.aircraft.instance;
-        put("アドオン", () => "2.30" + " 被弾の影響=" + HIT_EFFECT);
+        put("アドオン", () => "2.32" + " 被弾の影響=" + HIT_EFFECT);
         put("GeoFS", () => geofs.version + " / Cesium " + Cesium.VERSION + " / " + location.host + location.pathname + location.search);
         put("ブラウザ", () => navigator.userAgent);
         put("機体", () => ac.aircraftRecord.name + " / ID " + ac.aircraftRecord.id + " / " + ac.fullPath);
@@ -928,7 +928,7 @@
             put("モデル" + i, () => "ready=" + m.ready + " 新=" + !!m._nodesByName + " 旧=" + !!m._runtime + " 項目=" + Object.keys(m).slice(0, 40).join(","));
             put("ノード" + i, () => Object.keys(m._nodesByName || (m._runtime && m._runtime.nodesByName) || {}).slice(0, 30).join(","));
         });
-        put("リンク", () => "送信フック=" + sendHooked + " 送信中=" + JSON.stringify(outgoing) + " 導入者=" + [...members.keys()].filter(isMember).length + " SAM=" + samCars.size + " レーダー=" + radars.size + " 自分を狙う車両=" + lockers.size);
+        put("リンク", () => "送信フック=" + sendHooked + " 送信中=" + JSON.stringify(outgoing) + " 導入者=" + [...members.keys()].filter(isMember).length + " SAM=" + samCars.size + " レーダー=" + radars.size + " 自分を狙う車両=" + lockers.size + " 送信=" + sentBytes + "バイト ほかのアドオンの分=" + extraBytes);
         put("発射機", () => aimText + " 自動=" + autoTurret + " 車両=" + ((samOf(ac) || {}).id || "対象外") + " 角度=" + JSON.stringify(samOf(ac) ? ac.definition[samOf(ac).state] || null : null));
         put("車両の検出", () => !!getVehicle());
         put("画面テクスチャ", () => { const v = getVehicle(), t = v && getScreenTexture(v); return t ? t.width + "x" + t.height : "なし"; });
@@ -973,6 +973,9 @@
      *                2.22 は "aim9" を知らないので、k はどちらも "aim120" にする（性能は同じ）
      *                2.21以前の相手を撃った直後だけ、k を "s"（SAM）にして z:"a"（本当は搭載機）を付ける。古い版は "a" の空対空ミサイルを受け付けないため
      *    その他    : { v:1, k:"p" }
+     *  y:[[弾の番号, 当たった相手のID, 種類, 強さ, 距離m, 当たった時刻]] = 自分の弾が当たったという知らせ(2.31以降)。相手から u が返るまで送り続ける
+     *  u:[[弾の番号, 結果]] = 自分に当たった弾の返事(2.31以降)。結果は HIT_CODE
+     *  F / Y / U / J / A / T = f・d / y / u / j / a / t を短くしたもの(2.32以降)。送る量が上限を超える時だけ、これに切り替える（→ compose）
      *  r = このアドオンの版(2.18以降), g:1 = 地上車両に乗っている(2.12以降), b:1 = 炎上している
      *  どれにも x:1 と e:(命中の影響を受ける設定なら1) が付く。x は「このアドオン(2.5以降)を入れている」という印で、ミサイルはこの印がある相手にしか撃てない
      * ------------------------------------------------------------------ */
@@ -990,6 +993,13 @@
         return { text: "v" + (x.rev / 100).toFixed(2) + (x.rev < REV ? "（自分より古い）" : x.rev > REV ? "（自分より新しい）" : ""), color: x.rev < REV ? COL.orange : COL.text };
     }
     const takesHit = (id) => isMember(id) && members.get(String(id)).effect;
+    // 自分のID。GeoFS の都合で途中で変わったり、一時的に無くなったりするので、2分前までのものも自分とみなす
+    const myIds = new Map();            // 自分のID -> 最後に使っていた時刻
+    function isMe(id) {
+        const now = multiplayer.myId;
+        if (now) myIds.set(String(now), Date.now());
+        return !!id && Date.now() - (myIds.get(String(id)) || 0) < 120000;
+    }
     const sendingTarget = () => !!outgoing && outgoing.k === "r";
     const radars = new Map();           // レーダー車のユーザーID -> { at, target }
 
@@ -1006,17 +1016,111 @@
         const isUpdate = (url) => /\/update(\?|$)/.test(String(url));
         if (geofs.ajax && geofs.ajax.post) {
             const orig = geofs.ajax.post;
-            geofs.ajax.post = function (url, data) {
-                if (outgoing && isUpdate(url) && data && data.st) data.st.t11 = withState(outgoing);
+            geofs.ajax.post = function (url, data, ok, bad) {
+                if (!outgoing || !isUpdate(url) || !data || !data.st) return orig.apply(this, arguments);
+                try { data.st.t11 = compose(data); } catch (e) { log("送信データを作れません", e); }
+                sentBytes = bytesOf(data);
                 return orig.apply(this, arguments);
             };
+            // ほかのアドオンが後から足した分も、次から見込む
+            if (window.$ && $.ajaxPrefilter) $.ajaxPrefilter((o) => { if (isUpdate(o.url) && typeof o.data === "string" && sentBytes) { extraBytes = clamp(textBytes(o.data) - sentBytes, 0, 150); sentBytes = 0; } });
         } else if (window.$ && $.ajaxPrefilter) {
             $.ajaxPrefilter((o) => {
                 if (!outgoing || !isUpdate(o.url) || typeof o.data !== "string") return;
-                try { const d = JSON.parse(o.data); if (d.st) { d.st.t11 = withState(outgoing); o.data = JSON.stringify(d); } } catch (e) { /* JSONでなければ触らない */ }
+                try { const d = JSON.parse(o.data); if (d.st) { d.st.t11 = compose(d); o.data = JSON.stringify(d); } } catch (e) { /* JSONでなければ触らない */ }
             });
         } else return;
         sendHooked = true;
+    }
+
+    /* ---- 送る量の上限 ----
+     *  GeoFS のサーバーは、1回の送信が512バイトを超えると、位置も含めて全部を受け付けない（2027年1月に実測。512は通り、513は通らない）。
+     *  超えている間は、発射も命中も相手に届かない。そこで、送る直前に全体の大きさを計り、
+     *  超える時は短い書き方に変えて、入る分だけを順番に送る。入らなかった分は次の送信（約0.5秒後）に回す */
+    const BODY_MAX = 506;               // 少し余裕を見る
+    let sentBytes = 0, extraBytes = 0, sendTurn = 0;
+    const textBytes = (t) => new TextEncoder().encode(t).length, bytesOf = (x) => textBytes(JSON.stringify(x));
+
+    // 短い書き方: 数は36進数、位置は自機からの差、時刻は送信時刻からの差で書く
+    const to36 = (n) => Math.round(n).toString(36), from36 = (t) => /^-?[0-9a-z]{1,11}$/.test(t || "") ? parseInt(t, 36) : NaN;
+    const idTo36 = (id) => /^[1-9]\d{0,14}$/.test(id) ? (+id).toString(36) : id ? "!" + String(id).replace(/[;,]/g, "") : "";
+    const idFrom36 = (t) => !t ? "" : t[0] === "!" ? t.slice(1, 25) : String(from36(t));
+    function packShot(x, data) {
+        const f = x.f || x.d, c = data.co, near = (p) => [(p[0] - c[0]) * 1e5, (p[1] - c[1]) * 1e5, p[2] - c[2]].map(to36);
+        return [KINDS.indexOf(x.kind), to36(f.n), idTo36(f.i), to36((data.ti - f.m) / 10), ...near(f.o),
+            ...(x.d ? [...f.v.map(v => to36(v * 10)), ...near(f.p)] : [to36(f.d[0] * 10), to36(f.d[1] * 10), f.s ? to36(f.s) : ""])].join(",");
+    }
+    function unpackShot(a, data) {
+        const kind = KINDS[a[0]], bomb = isBomb(kind), c = data.co, q = a.map(from36), i = idFrom36(a[2]);
+        const far = (k) => [c[0] + q[k] / 1e5, c[1] + q[k + 1] / 1e5, c[2] + q[k + 2]];
+        if (!kind || a.length < (bomb ? 13 : 9)) return null;
+        // 目標の位置は送られてこないので、自分が知っている今の位置を使う
+        const u = multiplayer.users && multiplayer.users[i], p = u && currentPosition(u), ve = p && (latestData(u).ve || []).slice(0, 3);
+        const at = isMe(i) ? geofs.aircraft.instance.llaLocation.slice(0, 3) : p && [p.lat, p.lon, p.alt], w = numbers(ve, 3) ? ve : [0, 0, 0];
+        const f = { n: q[1], i, m: data.ti - q[3] * 10, o: far(4), w, kind };
+        if (bomb) return Object.assign(f, { k: kind, v: q.slice(7, 10).map(x => x / 10), p: far(10) });
+        return at ? Object.assign(f, { d: [q[7] / 10, q[8] / 10], p: at }, a[9] ? { s: q[9] } : null) : null;
+    }
+
+    function compose(data) {
+        const full = withState(outgoing), room = BODY_MAX - extraBytes;
+        const size = (t) => bytesOf(Object.assign({}, data, { st: Object.assign({}, data.st, { t11: t }) }));
+        if (size(full) <= room) return full;
+        // 短い書き方を読めない古い版の相手へは、元の書き方で1件ずつ知らせる
+        const revOf = (id) => (members.get(String(id)) || { rev: REV }).rev, old = (id) => !!id && revOf(id) < 232;
+        const oldNear = [...members.keys()].some(id => isMember(id) && old(id));       // 爆弾は狙った相手以外にも当たるので、古い版の人が1人でもいれば元の書き方にする
+        const places = (p) => p.map((x, i) => +x.toFixed(i < 2 ? 5 : 0)), speed = (w) => w.map(x => +x.toPrecision(3));
+        // 古い版が読む項目だけにする。SAM の形で知らせる相手(asSam)は、種類と初速を読まない
+        const plain = ({ f, d, asSam }) => {
+            const x = f || d, o = { n: x.n, i: x.i, m: x.m, o: places(x.o), p: places(x.p), w: [0, 0, 0] };
+            if (d) return Object.assign(o, { k: d.k, v: d.v.map(v => +v.toFixed(1)) });
+            return Object.assign(o, { d: f.d }, f.g && !asSam ? { [revOf(f.i) < 223 ? "k" : "g"]: revOf(f.i) < 223 ? f.k : f.g, s: Math.round(f.s) } : null);
+        };
+
+        const few = (list) => list.sort((a, b) => (a.sent || 0) - (b.sent || 0));       // 送った回数の少ないものから
+        const shots = few(shotList(!!full.z).reverse()), hits = few(toldHits.slice());
+        // [元, 項目名, 中身, 入らなかった時の中身]。中身が文字なら短い書き方、それ以外は元の書き方
+        const lists = [
+            hits.map(x => old(x.id) ? [x, "y", [+x.key, x.id, x.kind, x.level, x.d, x.at]]
+                : [x, "Y", [to36(x.key), idTo36(x.id), KINDS.indexOf(x.kind), x.level, to36(x.d), to36((data.ti - x.at) / 10)].join(",")]),
+            shots.map(x => (x.d ? oldNear : old(x.f.i)) ? [x, x.f ? "f" : "d", plain(x), packShot(x, data)] : [x, "F", packShot(x, data)]),
+            few([...answers].map(([key, x]) => Object.assign(x, { key }))).map(x => [x, "U", to36(x.key) + "," + x.code]),
+            few(evaded.slice()).map(x => [x, "J", to36(x.key)])
+        ];
+
+        let t = {};
+        for (const k of ["v", "x", "e", "k", "z", "r", "g", "b", "l"]) if (full[k] !== undefined) t[k] = full[k];
+        const add = (more) => { const next = Object.assign({}, t, more), fits = size(next) <= room; if (fits) t = next; return fits; };
+        const put = ([x, k, v, spare]) => {
+            if (add({ [k]: typeof v === "string" ? (t[k] ? t[k] + ";" + v : v) : [...(t[k] || []), v] })) x.sent = (x.sent || 0) + 1;
+            else if (spare) put([x, "F", spare]);
+        };
+        const first = sendTurn++ % lists.length, order = [...lists.slice(first), ...lists.slice(0, first)];
+        const round = (n) => { for (const list of order) if (list[n]) put(list[n]); };
+        round(0);
+        if (full.t) {
+            const short = { i: full.t.i, p: places(full.t.p), w: speed(full.t.w), s: full.t.s, m: full.t.m };
+            if (!add({ t: full.t }) && !add({ t: short })) add({ T: idTo36(full.t.i) });
+        }
+        if (full.a && !(old(full.a) && add({ a: full.a }))) add({ A: idTo36(full.a) });
+        if (full.q !== undefined) add({ q: full.q, ...(full.h ? { h: full.h, c: full.c } : {}) });
+        for (let n = 1; n < 5; n++) round(n);
+        return t;
+    }
+
+    // 短い書き方で届いたものを、元の形に戻す
+    function expand(data, m) {
+        const items = (x) => typeof x === "string" && x.length <= 450 ? x.split(";").slice(0, 8).map(y => y.split(",")) : [];
+        if (!["F", "Y", "U", "J", "A", "T"].some(k => typeof m[k] === "string") || !numbers((data.co || []).slice(0, 3), 3) || !isFinite(data.ti)) return null;
+        if (typeof m.A === "string") m.a = idFrom36(m.A);
+        if (m.Y) m.y = (Array.isArray(m.y) ? m.y : []).concat(items(m.Y).map(a => [from36(a[0]), idFrom36(a[1]), KINDS[a[2]], Number(a[3]), from36(a[4]), data.ti - from36(a[5]) * 10]));
+        if (m.U) m.u = items(m.U).map(a => [from36(a[0]), Number(a[1])]);
+        if (m.J) m.j = items(m.J).map(a => String(from36(a[0])));
+        if (m.T) {
+            const id = idFrom36(m.T), u = multiplayer.users && multiplayer.users[id], p = u && currentPosition(u), me = isMe(id), ac = geofs.aircraft.instance;
+            if (p || me) m.t = { i: id, n: p ? userName(u) : "", a: p ? aircraftName(u) : "", p: p ? [p.lat, p.lon, p.alt] : ac.llaLocation.slice(0, 3), w: p && numbers((latestData(u).ve || []).slice(0, 3), 3) ? latestData(u).ve.slice(0, 3) : [0, 0, 0], s: p ? p.kt : 0, m: multiplayer.getServerTime() };
+        }
+        return items(m.F).map(a => unpackShot(a, data)).filter(Boolean);
     }
 
     // 他のプレイヤーから届くデータなので、形を確かめてから使う
@@ -1027,17 +1131,24 @@
         if ((!m || m.v !== 1) && fromMap) return;
         if (!m || m.v !== 1) { samCars.delete(id); radars.delete(id); members.delete(id); lockers.delete(id); carriers.delete(id); return; }
         if (m.k === "s" && m.z === "a") m.k = "a";              // 古い版の相手に合わせて SAM の形で送ってきた搭載機
+        const shots = expand(data, m);                          // 短い書き方でなければ null
         const fresh = !(linkTimes.get(user) >= data.ti);        // 古いデータの再受信では変えない
-        if (fresh) { linkTimes.set(user, data.ti); noteLock(id, m); receiveFlare(id, m); }
+        if (fresh) { linkTimes.set(user, data.ti); if (!shots || m.a || m.t) noteLock(id, m); receiveFlare(id, m); }
         if (m.x === 1) {
             const old = members.get(id);
             members.set(id, { at: Date.now(), effect: m.e === 1, rev: Number(m.r) || 0, ground: fresh || !old ? m.g === 1 : old.ground, burn: fresh || !old ? m.b === 1 : old.burn });
             if (m.b === 1) startMissileLoop();
+            if (fresh) { receiveHits(id, data, m.y); receiveResults(id, m.u); }
+        }
+        if (fresh && shots && shots.length) {
+            receiveShots(id, data, shots.filter(f => !isBomb(f.kind)), "agm");
+            receiveBombs(id, data, shots.filter(f => isBomb(f.kind)));
         }
         if (m.k !== "a") carriers.delete(id);
         else if (fresh) {
             const conf = STRIKE_LIST.find(x => x.id === String(data.ac));
-            if (conf) carriers.set(id, { at: Date.now(), masks: [m.q | 0, ...(Array.isArray(m.h) ? m.h.slice(0, 8).map(x => x | 0) : [])], racks: Number.isInteger(m.c) ? m.c : -1, conf });
+            if (m.q === undefined && carriers.has(id)) carriers.get(id).at = Date.now();       // 入りきらずに省かれた: 前のまま
+            else if (conf) carriers.set(id, { at: Date.now(), masks: [m.q | 0, ...(Array.isArray(m.h) ? m.h.slice(0, 8).map(x => x | 0) : [])], racks: Number.isInteger(m.c) ? m.c : -1, conf });
             if (m.f) receiveShots(id, data, m.f, conf ? conf.weapons.find(w => !w.bomb).missile : "agm");
             if (m.d) receiveBombs(id, data, m.d);
         }
@@ -1470,7 +1581,8 @@
         if (!m.own) {
             const d = isGroundVehicle(ac) ? far(ac.llaLocation[0], ac.llaLocation[1]) : Infinity;
             finishMissile(m, false, m.pos);
-            if (blastLevel(d)) takeHit(m.from, m.kind, blastLevel(d), d);
+            noteEnd(m.key, blastLevel(d) ? "hit" : "miss");
+            if (blastLevel(d)) answer(m.key, takeHit(m.from, m.kind, blastLevel(d), d));
             return;
         }
         m.victims = [];
@@ -1479,6 +1591,7 @@
             const d = p ? far(p.lat, p.lon) : Infinity, level = blastLevel(d);
             if (!level) continue;
             const need = level < 3 || (!m.bomb.gps && id !== m.target.id) ? BLAST_REV : BOMB_REV[m.kind];
+            if (takesHit(id)) tellHit(m, id, userName(u), level, d);
             m.victims.push({ name: userName(u).slice(0, 24), d, level, works: takesHit(id) && x.rev >= need });
         }
         m.victims.sort((a, b) => a.d - b.d);
@@ -1540,14 +1653,114 @@
         explode(pos, m.bomb ? 1.6 : isAgm(m.kind) ? 0.45 : 1);
         dropModel(m.model); m.model = null;
         if (m.mark) m.mark.remove();
-        if (m.own) { endedShots.push({ key: m.key, hit, target: m.target }); if (endedShots.length > 12) endedShots.shift(); }
+        if (m.own) {
+            endedShots.push({ key: m.key, hit, target: m.target, kind: m.kind, bomb: !!m.bomb });
+            if (endedShots.length > 40) endedShots.shift();
+            if (hit && !m.bomb) tellHit(m, m.target.id, m.target.name, 3, 0);
+        }
         if (m.own) shotText = { text: m.victims ? blastResult(m) : m.decoy ? "フレアで回避されました - " + m.target.name : hit ? "命中 - " + m.target.name + hitNote(m) : "外れました", until: performance.now() + 6000, hit };
-        else if (hit && m.atMe) takeHit(m.from, m.kind);
+        else if (m.atMe && !m.bomb) {
+            noteEnd(m.key, m.decoy ? "evaded" : hit ? "hit" : "miss");
+            if (hit) answer(m.key, takeHit(m.from, m.kind));
+        }
+    }
+
+    /* ---- 命中の知らせと返事 ----
+     *  弾の動きは全員の画面で別々に計算するので、通信の遅れや途切れで、撃った側だけが命中と判断することがある。
+     *  そこで、撃った側が命中を相手に知らせ(y)、相手は結果を返す(u)。返事が来るまで送り続けるので、途中で何回か届かなくてもよい。
+     *  フレアでかわしたかどうかは、これまでどおり狙われた本人が決める */
+    const HIT_CODE = { none: 0, evaded: 1, damaged: 2, grace: 3, already: 4, off: 5 };     // none = 対象外
+    const KINDS = ["sam", "agm", "agm65", "aim120", "aim9", "gbu10", "gbu31"];
+    const HIT_TELL_MS = 30000;          // 遠い相手には約10秒ごとにしか届かないので、長めに送る
+    const toldHits = [];                // 撃った側: まだ返事の来ていない命中 { key, id, name, kind, level, d, at, until }
+    const ends = new Map();             // 狙われた側: 弾の番号 -> 自分の画面での結果 "hit" / "miss" / "evaded"
+    const answers = new Map();          // 狙われた側: 弾の番号 -> { code, until }
+    const heardHits = new Map();        // 狙われた側: 知らされた命中のうち、まだ処理していないもの。弾の番号 -> { from, kind, level, d, at, since }
+    let resetAt = 0;                    // 最後にフライトをやり直した時刻（サーバーの時刻）
+
+    function tellHit(m, id, name, level, d) {
+        if (toldHits.some(x => x.key === m.key && x.id === id)) return;
+        toldHits.push({ key: m.key, id, name, kind: m.kind, level, d: Math.round(d), at: Math.round(multiplayer.getServerTime()), until: Date.now() + HIT_TELL_MS });
+        if (toldHits.length > 24) toldHits.shift();
+    }
+    function noteEnd(key, how) {
+        ends.set(key, how);
+        if (ends.size > 200) ends.delete(ends.keys().next().value);
+    }
+    function answer(key, code) { if (code) answers.set(key, { code, until: Date.now() + HIT_TELL_MS }); }
+
+    // 送信データに足す分
+    function hitsToSend() {
+        for (const [key, x] of answers) if (x.until < Date.now()) answers.delete(key);
+        const y = toldHits.slice(-8).map(x => [+x.key, x.id, x.kind, x.level, x.d, x.at]), u = [...answers].slice(-12).map(([key, x]) => [+key, x.code]);
+        return Object.assign({}, y.length ? { y } : null, u.length ? { u } : null);
+    }
+
+    // 狙われた側: 命中の知らせを受け取る
+    function receiveHits(id, data, list) {
+        if (!Array.isArray(list)) return;
+        for (const h of list.slice(0, 8)) {
+            if (!Array.isArray(h) || !isFinite(h[0]) || !isMe(h[1]) || !KINDS.includes(h[2]) || ![1, 2, 3].includes(h[3]) || !isFinite(h[4]) || !isFinite(h[5])) continue;
+            const key = String(h[0]), known = answers.get(key);
+            if (known) { known.until = Date.now() + HIT_TELL_MS; continue; }         // 返事がまだ届いていない
+            if (heardHits.has(key) || !numbers((data.co || []).slice(0, 2), 2) || relative(geofs.aircraft.instance.llaLocation, data.co[0], data.co[1]).km > 150) continue;
+            heardHits.set(key, { from: String(data.cs || "").trim().slice(0, 24) || "(名前なし)", kind: h[2], level: h[3], d: Math.max(0, h[4]), at: h[5], since: performance.now() });
+        }
+    }
+
+    // 狙われた側: 知らされた命中を処理する。自分の画面でまだ飛んでいる弾は、結果が出るまで少し待つ
+    function settleHits() {
+        for (const [key, h] of heardHits) {
+            const bomb = isBomb(h.kind), f = flights.find(m => !m.own && !m.done && m.key === key), how = ends.get(key);
+            if (how !== "evaded" && !(f && f.decoy) && f && performance.now() - h.since < (bomb ? 1000 : 3000)) continue;
+            heardHits.delete(key);
+            if (how === "evaded" || (f && f.decoy)) answer(key, HIT_CODE.evaded);
+            else if (how === "hit") continue;                                       // もう自分で処理して、返事も出した
+            else if (h.at < resetAt - 1000) answer(key, HIT_CODE.grace);            // 当たった後に、もうやり直している
+            else if (bomb && f) stepMissile(f, f.bomb.t);                            // 自分の画面では遅れている: 今すぐ着弾させ、自分の正しい位置で被害を決める
+            else if (bomb && how === "miss") continue;                              // 爆風の範囲の外だった
+            else if (f && f.atMe) finishMissile(f, true, targetNow(f).pos);
+            else {
+                const lla = geofs.aircraft.instance.llaLocation;
+                noteEnd(key, "hit");
+                if (!bomb) { startMissileLoop(); explode(ecef(lla[0], lla[1], lla[2]), isAgm(h.kind) ? 0.45 : 1); }
+                answer(key, takeHit(h.from, h.kind, h.level, h.d));
+            }
+        }
+        // 撃った側: 返事が来ないまま時間が過ぎた
+        for (let i = toldHits.length - 1; i >= 0; i--) {
+            const x = toldHits[i];
+            if (x.until >= Date.now()) continue;
+            toldHits.splice(i, 1);
+            if ((members.get(x.id) || {}).rev >= 231) shotText = { text: x.name + " から命中の返事がありません（相手の通信が切れた可能性があります）", until: performance.now() + 6000, hit: false };
+        }
+    }
+
+    // 撃った側: 相手からの返事
+    function receiveResults(id, list) {
+        if (!Array.isArray(list)) return;
+        const from = (who) => who === id || !(multiplayer.users && multiplayer.users[who]);      // 当たった本人からの返事だけを使う
+        for (const x of list.slice(0, 12)) {
+            if (!Array.isArray(x)) continue;
+            const key = String(x[0]), code = x[1];
+            const drop = () => { for (let i = toldHits.length - 1; i >= 0; i--) if (toldHits[i].key === key && from(toldHits[i].id)) toldHits.splice(i, 1); };
+            const f = flights.find(m => m.own && !m.done && !m.bomb && !m.decoy && m.key === key && from(m.target.id));
+            if (f && code >= HIT_CODE.damaged) finishMissile(f, true, targetNow(f).pos);       // 相手の画面では、もう当たっている
+            drop();
+            const e = endedShots.find(y => y.key === key && !y.bomb && !y.told && from(y.target.id));
+            if (!e) continue;
+            e.told = true;
+            if (code === HIT_CODE.evaded) { if (e.hit) { e.hit = false; shotText = { text: "フレアで回避されました - " + e.target.name, until: performance.now() + 6000, hit: false }; } continue; }
+            const word = { [HIT_CODE.damaged]: isAgm(e.kind) ? "炎上・行動不能" : "エンジン停止・操縦不能", [HIT_CODE.grace]: "復帰した直後のため影響なし", [HIT_CODE.already]: "すでに被弾しています", [HIT_CODE.off]: "影響を受けない設定です" }[code];
+            if (!word) continue;
+            e.hit = true;
+            shotText = { text: "命中確認 - " + e.target.name + "（" + word + "）", until: performance.now() + 6000, hit: true };
+        }
     }
 
     function startFlight(pos, dir, target, model, own, kind, bomb, start) {      // bomb = 爆弾の道筋(dropPath), start = 投下からの秒数
         // atMe: 自分が狙われている（飛んでくる間に自分のIDが変わっても追えるよう、最初に決める）
-        const m = { pos, dir, target, model, own, kind, atMe: !own && !!target.id && target.id === String(multiplayer.myId || ""), t: start || 0, bomb, best: Infinity, dist: Infinity, puffAt: pos, done: false };
+        const m = { pos, dir, target, model, own, kind, atMe: !own && isMe(target.id), t: start || 0, bomb, best: Infinity, dist: Infinity, puffAt: pos, done: false };
         if (own) {
             m.mark = el("div", { style: "position:fixed;z-index:60;pointer-events:none;display:none;transform:translate(-50%,-50%);color:#ff6b5a;font:600 12px sans-serif;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap;" });
             document.body.appendChild(m.mark);
@@ -1561,20 +1774,22 @@
 
     // 他の人が撃ったミサイル。届いたデータなので、形と範囲を確かめてから使う
     const seenShots = new Set();
+    // 弾が多すぎて、もう受け取れないか。自分に向かう弾は捨てない
+    const noRoom = (me) => flights.length >= (me ? 80 : 24);
     function receiveShots(id, data, list, kind) {
         if (!Array.isArray(list) || !window.geofs || !geofs.aircraft || !geofs.aircraft.instance) return;
         const usual = kind;
-        for (const f of list.slice(0, 4)) {
+        for (const f of list.slice(0, 8)) {
             const key = id + ":" + (f && f.n);
             if (!f || !isFinite(f.n) || seenShots.has(key)) continue;
-            kind = isAir(f.g) ? f.g : isAir(f.k) ? f.k : usual;
+            kind = KINDS.includes(f.kind) && !isBomb(f.kind) ? f.kind : isAir(f.g) ? f.g : isAir(f.k) ? f.k : usual;
             if (!numbers(f.o, 3) || !numbers(f.d, 2) || !numbers(f.p, 3) || !numbers(f.w, 3) || !isFinite(f.m)) continue;
-            // 空対空ミサイルは遠くから撃たれ、知らせが10秒ほど遅れることがあるので、その間に母機が進んだ分を許す
-            const air = isAir(kind), gone = air ? clamp((data.ti - f.m) / 1000, 0, 12) : 0;
+            // 遠い相手には、知らせが10秒ほど遅れることがあるので、その間に母機が進んだ分を許す
+            const air = isAir(kind), gone = clamp((data.ti - f.m) / 1000, 0, 12), me = isMe(f.i);
             if (Math.abs(f.o[0] - data.co[0]) > 0.02 + gone * 0.007 || Math.abs(f.o[1] - data.co[1]) > 0.03 + gone * 0.012 || Math.abs(f.o[2] - data.co[2]) > 200 + gone * 500) continue;
-            if (Math.abs(multiplayer.getServerTime() - f.m) > 12000 || flights.length >= 12) continue;
-            if (String(f.i) !== String(multiplayer.myId || "") && !isMember(f.i)) continue;     // 狙えるのは導入者だけ
-            if (isAgm(kind) && String(f.i) === String(multiplayer.myId || "") && !isGroundVehicle(geofs.aircraft.instance)) continue;     // 対地ミサイルは地上車両だけ
+            if (Math.abs(multiplayer.getServerTime() - f.m) > 12000 || noRoom(me)) continue;
+            if (!me && !isMember(f.i)) continue;     // 狙えるのは導入者だけ
+            if (isAgm(kind) && me && !isGroundVehicle(geofs.aircraft.instance)) continue;     // 対地ミサイルは地上車両だけ
             if (relative(geofs.aircraft.instance.llaLocation, f.o[0], f.o[1]).km > 100) continue;
             seenShots.add(key);
             if (seenShots.size > 300) seenShots.delete(seenShots.values().next().value);
@@ -1582,24 +1797,25 @@
             const dir = fromEnu(enuAxes(f.o[0], f.o[1]), [Math.cos(e) * Math.sin(b), Math.cos(e) * Math.cos(b), Math.sin(e)]);
             const shot = startFlight(ecef(f.o[0], f.o[1], f.o[2]), dir, { id: String(f.i).slice(0, 24), name: "", p: f.p, w: f.w, time: f.m }, null, false, kind);
             shot.from = String(data.cs || "").trim().slice(0, 24) || "(名前なし)"; shot.key = String(f.n);
-            if (!air) continue;
-            if (typeof f.s === "number" && isFinite(f.s)) shot.v0 = clamp(f.s, 80, 900);
-            for (let rest = Math.min(12, (multiplayer.getServerTime() - f.m) / 1000); rest > 0.05 && !shot.done; rest -= 0.05) stepMissile(shot, 0.05);      // 遅れた分だけ先へ進める
+            if (air && typeof f.s === "number" && isFinite(f.s)) shot.v0 = clamp(f.s, 80, 900);
+            const late = Math.min(12, (multiplayer.getServerTime() - f.m) / 1000);
+            for (let rest = air || late > 1.5 ? late : 0; rest > 0.05 && !shot.done; rest -= 0.05) stepMissile(shot, 0.05);      // 遅れた分だけ先へ進める
         }
     }
 
     // 他の人が落とした爆弾。v = 投下した時の速度[東, 北, 上](m/s)
     function receiveBombs(id, data, list) {
         if (!Array.isArray(list) || !window.geofs || !geofs.aircraft || !geofs.aircraft.instance) return;
-        for (const f of list.slice(0, 4)) {
-            const key = id + ":" + (f && f.n), me = String(multiplayer.myId || "");
+        for (const f of list.slice(0, 8)) {
+            const key = id + ":" + (f && f.n);
             if (!f || !isFinite(f.n) || seenShots.has(key)) continue;
             if (!numbers(f.o, 3) || !numbers(f.v, 3) || !numbers(f.p, 3) || !numbers(f.w, 3) || !isFinite(f.m) || V3m.len(f.v) > 1000) continue;
-            if (Math.abs(f.o[0] - data.co[0]) > 0.03 || Math.abs(f.o[1] - data.co[1]) > 0.04 || Math.abs(f.o[2] - data.co[2]) > 1500) continue;
+            const gone = clamp((data.ti - f.m) / 1000, 0, 12);
+            if (Math.abs(f.o[0] - data.co[0]) > 0.03 + gone * 0.007 || Math.abs(f.o[1] - data.co[1]) > 0.04 + gone * 0.012 || Math.abs(f.o[2] - data.co[2]) > 1500 + gone * 500) continue;
             const late = (multiplayer.getServerTime() - f.m) / 1000;
-            if (Math.abs(late) > 12 || flights.length >= 12) continue;
+            if (Math.abs(late) > 12 || noRoom(isGroundVehicle(geofs.aircraft.instance))) continue;
             const kind = f.k === "gbu31" ? "gbu31" : "gbu10", gps = kind === "gbu31";
-            if (!gps && (String(f.i) === me ? !isGroundVehicle(geofs.aircraft.instance) : !isMember(f.i))) continue;      // 狙えるのは、導入者の地上車両だけ
+            if (!gps && (isMe(f.i) ? !isGroundVehicle(geofs.aircraft.instance) : !isMember(f.i))) continue;      // 狙えるのは、導入者の地上車両だけ
             if (relative(geofs.aircraft.instance.llaLocation, f.o[0], f.o[1]).km > 100) continue;
             const pos = ecef(f.o[0], f.o[1], f.o[2]), v = fromEnu(enuAxes(f.o[0], f.o[1]), f.v), path = dropPath(pos, v, f.p[2]);
             if (!path) continue;
@@ -1678,6 +1894,7 @@
             if (dist > FLARE.maxKm * 1000 || dist < 200) continue;
             if (Math.random() >= FLARE.chance[flareSide(V3m.sub(flare, own), toMissile)] * bonus) continue;
             lure(m);
+            noteEnd(m.key, "evaded");
             evaded.push({ key: m.key, until: Date.now() + 15000 });
             evadedUntil = performance.now() + 3000;
         }
@@ -1708,12 +1925,12 @@
     function withFlare(t) {
         while (evaded.length && evaded[0].until < Date.now()) evaded.shift();
         const l = Date.now() - flareAt < 1000;
-        return l || evaded.length ? Object.assign({}, t, l ? { l: 1 } : {}, evaded.length ? { j: evaded.slice(-6).map(x => x.key) } : {}) : t;
+        return l || evaded.length ? Object.assign({}, t, l ? { l: 1 } : {}, evaded.length ? { j: evaded.slice(-12).map(x => x.key).reverse() } : {}) : t;
     }
 
     // 送る直前に、自分の状態を足す
     function withState(t) {
-        const s = Object.assign({}, withFlare(t)), ac = geofs.aircraft && geofs.aircraft.instance;
+        const s = Object.assign({}, withFlare(t), hitsToSend()), ac = geofs.aircraft && geofs.aircraft.instance;
         s.r = REV;
         if (isGroundVehicle(ac)) s.g = 1;
         if (damage && damage.burn) s.b = 1;
@@ -1725,7 +1942,7 @@
         if (m.l === 1) flareUsers.set(id, Date.now()); else flareUsers.delete(id);
         if (!Array.isArray(m.j)) return;
         const fromTarget = (t) => t.id === id || !(multiplayer.users && multiplayer.users[t.id]);      // 狙われた本人からの知らせだけを使う
-        for (const key of m.j.slice(0, 6)) {
+        for (const key of m.j.slice(0, 12)) {
             if (typeof key !== "string") continue;
             for (const f of flights) if (f.key === key && !f.atMe && !f.done && !f.decoy && !f.bomb && fromTarget(f.target)) lure(f);
             const e = endedShots.find(x => x.key === key && x.hit && fromTarget(x.target));
@@ -1755,17 +1972,18 @@
             return r;
         };
         // フライトのやり直しや場所の移動では、GeoFSが必ずこれを呼ぶ
-        controls.reset = function () { repair(); return reset.apply(this, arguments); };
+        controls.reset = function () { resetAt = multiplayer.getServerTime(); repair(); return reset.apply(this, arguments); };
     }
 
     // level = 爆風の強さ（3 = 命中, 2 = 走行不能, 1 = 短い間だけ動けない）, d = 着弾点からの距離(m)
     function takeHit(from, kind, level = 3, d = 0) {
         const ground = isAgm(kind), burn = ground && level === 3, what = from + " の" + nounOf(kind) + (level === 3 ? "が命中しました" : "が " + Math.round(d) + "m 先に落ちました");
-        if (ground && !isGroundVehicle(geofs.aircraft.instance)) return;
-        if (!HIT_EFFECT) { notify(what + "（影響を受けない設定です）"); return; }
-        if ((damage && (damage.burn || damage.level >= level)) || performance.now() < graceUntil) { notify(what + "（影響なし）"); return; }
+        if (ground && !isGroundVehicle(geofs.aircraft.instance)) return HIT_CODE.none;
+        if (!HIT_EFFECT) { notify(what + "（影響を受けない設定です）"); return HIT_CODE.off; }
+        const already = damage && (damage.burn || damage.level >= level);
+        if (already || performance.now() < graceUntil) { notify(what + "（影響なし）"); return already ? HIT_CODE.already : HIT_CODE.grace; }
         hookDamage();
-        if (!damageHooked) { notify(what + "（このGeoFSでは操縦を止められませんでした）"); return; }
+        if (!damageHooked) { notify(what + "（このGeoFSでは操縦を止められませんでした）"); return HIT_CODE.off; }
         // hold = その場で止める, until = 自然に直る時刻
         damage = { def: geofs.aircraft.instance.definition, burn, level, hold: ground, until: level === 1 ? performance.now() + BOMB.shakeSec * 1000 : 0 };
         if (burn) startMissileLoop();
@@ -1776,6 +1994,7 @@
         damageBox.replaceChildren(el("div", { textContent: burn ? "被弾 - 炎上・行動不能" : level === 2 ? "至近弾 - 走行不能" : level === 1 ? "爆風 - 一時停止" : "被弾 - エンジン停止・操縦不能" }), el("div", { style: "font-size:13px;", textContent: what + "。" + (level === 1 ? "約" + BOMB.shakeSec + "秒で動けるようになります" : "R キーでやり直すと直ります") }));
         damageBox.style.display = "";
         applyDamage();
+        return HIT_CODE.damaged;
     }
 
     // 毎フレーム、GeoFSが入力を読んだ直後に呼ばれる
@@ -2179,7 +2398,7 @@
         const i = armed().indexOf(true);
         strike.loaded[strike.sel][i] = false; strike.lastShot = now;
         const shot = startFlight(sol.pos, V3m.unit(sol.vel), t, null, true, weapon().missile, sol.path);
-        recentShots.push({ until: Date.now() + 5000, d: {
+        recentShots.push({ until: Date.now() + 11000, kind: weapon().missile, d: {
             n: +(shot.key = String(++shotNo)), k: weapon().missile, i: gps ? "" : t.id, m: Math.round(multiplayer.getServerTime()),
             o: [+sol.lla[0].toFixed(7), +sol.lla[1].toFixed(7), +sol.lla[2].toFixed(1)], v: sol.v.map(x => +x.toFixed(2)), p, w: t.w
         } });
@@ -2340,7 +2559,7 @@
         if (air) shot.v0 = out.v0;
 
         const c = Cesium.Cartographic.fromCartesian(cart(pos)), lat = c.latitude / rad, lon = c.longitude / rad, d = enuAxes(lat, lon).map(k => V3m.dot(k, out.dir));
-        recentShots.push({ until: Date.now() + (air ? 11000 : 5000), asSam: air && !((members.get(t.id) || {}).rev >= AIR_REV), f: Object.assign(air ? { k: "aim120", g: weapon().missile, s: out.v0 } : {}, {
+        recentShots.push({ until: Date.now() + 11000, kind: weapon().missile, asSam: air && !((members.get(t.id) || {}).rev >= AIR_REV), f: Object.assign(air ? { k: "aim120", g: weapon().missile, s: out.v0 } : {}, {
             n: +(shot.key = String(++shotNo)), i: t.id, m: Math.round(multiplayer.getServerTime()), o: [+lat.toFixed(7), +lon.toFixed(7), +c.height.toFixed(1)],
             d: [+(Math.atan2(d[0], d[1]) / rad).toFixed(1), +(Math.asin(clamp(d[2], -1, 1)) / rad).toFixed(1)],
             p: [+t.p[0].toFixed(6), +t.p[1].toFixed(6), Math.round(t.p[2])], w: t.w
@@ -2520,7 +2739,7 @@
 
     /* ---- 発射機側 ---- */
     let arms = null;            // { ang, loaded:[...], models:[...], wait, lastShot, reloadAt }
-    let shotText = null, shotNo = Math.floor(Date.now() / 100) % 1e8;
+    let shotText = null, shotNo = Math.floor(Math.random() * 2e9);      // 弾の番号。ほかの人と重ならないよう、でたらめな数から始める
     const recentShots = [];     // 周りへ知らせる発射 { f か d, until }
 
     // 発射管 i の中のミサイルの位置と向き(ECEF)
@@ -2588,7 +2807,7 @@
 
         const c = Cesium.Cartographic.fromCartesian(cart(pose.pos)), lat = c.latitude / rad, lon = c.longitude / rad, ax = enuAxes(lat, lon);
         const d = ax.map(k => V3m.dot(k, pose.dir)), p = predicted(t);
-        recentShots.push({ until: Date.now() + 5000, f: {
+        recentShots.push({ until: Date.now() + 11000, kind: "sam", f: {
             n: +(shot.key = String(++shotNo)), i: t.id, m: Math.round(multiplayer.getServerTime()), o: [+lat.toFixed(7), +lon.toFixed(7), +c.height.toFixed(1)],
             d: [+(Math.atan2(d[0], d[1]) / rad).toFixed(1), +(Math.asin(clamp(d[2], -1, 1)) / rad).toFixed(1)],
             p: [+p[0].toFixed(6), +p[1].toFixed(6), Math.round(p[2])], w: t.w
@@ -2596,10 +2815,11 @@
     }
 
     // sam: true なら、古い版の相手へ SAM の形で知らせる分(asSam)だけ
+    const shotList = (sam) => recentShots.filter(x => x.until >= Date.now() && (!sam || x.asSam));
     function shotsToSend(sam) {
         for (let i = recentShots.length - 1; i >= 0; i--) if (recentShots[i].until < Date.now()) recentShots.splice(i, 1);
-        const list = sam ? recentShots.filter(x => x.asSam) : recentShots;
-        const f = list.filter(x => x.f).slice(-4).map(x => x.f), d = list.filter(x => x.d).slice(-4).map(x => x.d);
+        const list = shotList(sam);
+        const f = list.filter(x => x.f).slice(-6).map(x => x.f).reverse(), d = list.filter(x => x.d).slice(-4).map(x => x.d).reverse();      // 新しい順（2.30以前は先頭の4発だけ読む）
         return Object.assign({}, f.length ? { f } : null, d.length ? { d } : null);
     }
     // 今、SAM の形で送る番か。古い版は SAM の形だと爆弾を受け取らず、対地ミサイルを SAM の弾と間違えるので、ほかにも知らせる弾がある時は1.5秒ごとに交互に送る
@@ -2645,9 +2865,8 @@
 
     // 届いたデータの中で、目標が自分になっているかを見る
     function noteLock(id, m) {
-        const me = String(multiplayer.myId || "");
         const aimed = m && (m.k === "s" || m.k === "a" ? m.a : m.k === "r" && m.t ? m.t.i : "");
-        if (me && String(aimed || "") === me) lockers.set(id, { at: Date.now(), kind: m.k }); else lockers.delete(id);
+        if (isMe(aimed)) lockers.set(id, { at: Date.now(), kind: m.k }); else lockers.delete(id);
     }
 
     const warnKind = { r: "レーダー", s: "SAM", a: "攻撃機" };
@@ -2820,13 +3039,14 @@
         missileAt = performance.now();
         (function loop() {
             requestAnimationFrame(loop);
-            const now = performance.now(), dt = Math.min((now - missileAt) / 1000, 0.25);
+            const now = performance.now(), gap = (now - missileAt) / 1000, dt = Math.min(gap, 0.25);
+            const run = Math.min(gap, 10);          // 表示が遅い画面でも、弾は実際の時間どおりに進める
             missileAt = now;
             try {
                 if (!geofs.pause) {
                     updateArms(now);
                     for (const m of flights) {
-                        for (let rest = dt; rest > 1e-4 && !m.done; rest -= 0.02) stepMissile(m, Math.min(rest, 0.02));
+                        for (let rest = run; rest > 1e-4 && !m.done; rest -= 0.02) stepMissile(m, Math.min(rest, 0.02));
                         if (m.done) continue;
                         if (m.model) { m.model.show = true; m.model.modelMatrix = poseMatrix(m.pos, m.dir, V3m.unit(m.pos)); }
                         if (m.t < 5 && !m.bomb && !(isAir(m.kind) && m.t < AIR.motorSec)) puff("fire", V3m.add(m.pos, m.dir, -1.8), 2.2, 0.6, 0.12, 1);     // 噴射の炎
@@ -3050,10 +3270,13 @@
         try {
             if (!window.geofs || !window.multiplayer || !geofs.animation) return;
             if (!(geofs.aircraft && geofs.aircraft.instance && geofs.aircraft.instance.llaLocation)) return;
-            if (!started) { started = true; notify("v2.30 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
+            if (!started) { started = true; notify("v2.32 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
             hookUpdates();
             try { updateWarning(performance.now()); } catch (e) { if (!warnFailed) { warnFailed = true; console.error("[Type11 Live Radar] 警報", e); } }
             hookSend();
+            hookDamage();
+            isMe(multiplayer.myId);
+            if (!geofs.pause) settleHits();
             guardAutopilot();
             updatePods();
 
