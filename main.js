@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         GeoFS Type11 Radar Track - Live Radar
-// @version      2.25
+// @version      2.29
 // @description  Type11 Radar Track の後部レーダー席の画面に、実際に飛んでいる他プレイヤーの位置を映す。検索して選んだ機体の情報を、近くにいる同じアドオン入りの SAM Car / SAM Track へ送る。発射機は受信した目標の方向へ自動で向き、このアドオンを入れている人だけを狙ってミサイルを1発ずつ撃てる。命中された人は、やり直すまで自分の機体のエンジンと操縦が止まる（設定 HIT_EFFECT で無効にできる）。狙われた人にはロックオン警報とミサイル接近警報が出る（Extra Vehicles Add-on Loader と一緒に使う）
 // @match        https://geo-fs.com/geofs.php*
 // @match        https://*.geo-fs.com/geofs.php*
@@ -95,10 +95,14 @@
     //   bomb   : true なら爆弾（母機の速度のまま落ちる。下の BOMB の補正がかかる）
     //   gps    : true なら、車両をロックせずに、登録した座標へ落ちる（下の GPS_BOMB）
     //   air    : true なら空対空ミサイル。地上車両ではなく航空機をロックする。射程・飛び方・命中の影響・フレアの効き方は SAM のミサイル（下の MISSILE）と同じ
+    //   store  : true なら撃てない装備（増槽）。見た目だけで、飛び方や燃料には影響しない。兵装の切り替えでは飛ばす。clash の対象にもならない
+    //   nav    : true なら航法ポッド。これがある機体では、付けていないとオートパイロットを使えない
+    //   aimPod : true なら照準ポッド。これがある機体では、付けていないと相手をロックできない（GPS誘導爆弾の座標の照準はできる）
     //   model  : パイロンと弾のモデル（原点と向きは機体のモデルと同じ）
     //   mounts : この順に使う。node = モデルの中の弾のノード名（使うと消える）, pos = その中心の位置[右, 前, 上](m), pylon = 付いているパイロンの番号
     //   racks  : (任意) 弾と一緒に付け外しするラック。bit = 通信で使う番号（変えない）
     //   load   : (任意) 最初の搭載。左翼の端から順に、weapons の番号（0から）か -1（なし）。付けると「搭載設定」で変えられる
+    //   added  : (任意) 後から増えた装備 { パイロンの番号: weapons の番号 }。前の版で保存した搭載設定に付け足す
     //   clash  : (任意) 弾どうしがぶつかるため、同時に使えないパイロンの組
     const STRIKE_LIST = [
         {
@@ -121,7 +125,7 @@
             ]
         },
         {
-            id: "2310", load: [0, 0, 0, 1, 2, -1, 2, 1, 0, 0, 0], clash: [[5, 6], [6, 7]],
+            id: "2310", load: [3, 5, 0, 1, 2, 4, 2, 1, 0, 6, 3], added: { 2: 5, 10: 6 }, clash: [[5, 6], [6, 7]],
             weapons: [
                 {
                     label: "AGM-65", short: "65", missile: "agm65", speed: 250,
@@ -164,6 +168,34 @@
                         { pylon: 7, node: "立方体.001", pos: [0.6067, -0.3642, -1.1836] },
                         { pylon: 5, node: "立方体.003", pos: [-0.6076, -0.3642, -1.1836] }
                     ]
+                },
+                {
+                    label: "AIM-9", short: "9", missile: "aim9", air: true, speed: 300,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/ammoaim9a10c1.glb",
+                    racks: [{ pylon: 11, node: "立方体.005", bit: 6 }, { pylon: 1, node: "立方体.006", bit: 7 }],
+                    mounts: [
+                        { pylon: 11, node: "円柱.007", pos: [6.2485, -0.2495, -0.6655] },
+                        { pylon: 1, node: "円柱.006", pos: [-6.272, -0.2495, -0.6655] }
+                    ]
+                },
+                {
+                    label: "増槽", short: "槽", store: true,
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/tankfuela10c1.glb",
+                    mounts: [
+                        { pylon: 6, node: "円柱", pos: [0, 0.1809, -1.4] },
+                        { pylon: 4, node: "円柱.001", pos: [-1.6154, 0.1809, -1.4] },
+                        { pylon: 8, node: "円柱.002", pos: [1.5698, 0.1809, -1.4] }
+                    ]
+                },
+                {
+                    label: "航法ポッド", short: "航", store: true, nav: true,      // AN/AAQ-13
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/podaaq13a10c1.glb",
+                    mounts: [{ pylon: 2, node: "円柱.035", pos: [-4.6482, -0.2396, -0.8799] }]
+                },
+                {
+                    label: "照準ポッド", short: "照", store: true, aimPod: true,   // AN/AAQ-33
+                    model: "https://raw.githubusercontent.com/OC135/test8/refs/heads/main/podaaq33a10c1.glb",
+                    mounts: [{ pylon: 10, node: "円柱.036", pos: [4.5454, -0.2099, -0.8957] }]
                 }
             ]
         },
@@ -238,7 +270,7 @@
     const AIR_REV = 222;        // どの機体の空対空ミサイルでも受け付ける版。これより古い相手には、SAM のミサイルとして知らせる（命中すると同じようにエンジンと操縦が止まる）
     const nounOf = (kind) => isBomb(kind) ? "爆弾" : "ミサイル";
     const BLAST_REV = 220;      // 狙った相手以外や、離れた車両への被害が効く版
-    const REV = 225;            // 通信で知らせる、このアドオンの版
+    const REV = 229;            // 通信で知らせる、このアドオンの版
     // maxKm = ロックできる距離, maxSec = 飛べる時間, reloadSec = 全弾撃った後の再装填の時間, flare = フレアでそらせるか
     const AGM = { maxKm: 10, maxSec: 60, reloadSec: 20, flare: false };
     // 車輪があって翼が無い機体は、自動で地上車両とみなす。それで見分けられない車両のIDをここに足す（例: "1234"）
@@ -808,7 +840,7 @@
     function diagnose() {
         const out = [], put = (k, f) => { let x; try { x = f(); } catch (e) { x = "エラー: " + e.message; } out.push(k + ": " + x); };
         const ac = geofs.aircraft.instance;
-        put("アドオン", () => "2.25" + " 被弾の影響=" + HIT_EFFECT);
+        put("アドオン", () => "2.29" + " 被弾の影響=" + HIT_EFFECT);
         put("GeoFS", () => geofs.version + " / Cesium " + Cesium.VERSION + " / " + location.host + location.pathname + location.search);
         put("ブラウザ", () => navigator.userAgent);
         put("機体", () => ac.aircraftRecord.name + " / ID " + ac.aircraftRecord.id + " / " + ac.fullPath);
@@ -875,6 +907,13 @@
     const members = new Map();          // このアドオンを入れている人のユーザーID -> { at: 最後に印が届いた時刻, effect: 命中の影響を受ける設定か }
     const MEMBER_LIFE_MS = 35000;       // 遠くの人の印は約10秒ごとにしか届かない
     const isMember = (id) => Date.now() - ((members.get(String(id)) || {}).at || 0) < MEMBER_LIFE_MS;
+    // 相手が入れているこのアドオンの版。版を知らせるのは2.18以降なので、それより前は「v2.17以前」になる
+    function versionOf(id) {
+        const x = members.get(String(id));
+        if (!isMember(id)) return { text: x ? "不明" : "未導入", color: COL.foe };
+        if (!(x.rev >= 218)) return { text: "v2.17以前", color: COL.orange };
+        return { text: "v" + (x.rev / 100).toFixed(2) + (x.rev < REV ? "（自分より古い）" : x.rev > REV ? "（自分より新しい）" : ""), color: x.rev < REV ? COL.orange : COL.text };
+    }
     const takesHit = (id) => isMember(id) && members.get(String(id)).effect;
     const sendingTarget = () => !!outgoing && outgoing.k === "r";
     const radars = new Map();           // レーダー車のユーザーID -> { at, target }
@@ -923,7 +962,7 @@
         if (m.k !== "a") carriers.delete(id);
         else if (fresh) {
             const conf = STRIKE_LIST.find(x => x.id === String(data.ac));
-            if (conf) carriers.set(id, { at: Date.now(), masks: [m.q | 0, ...(Array.isArray(m.h) ? m.h.slice(0, 4).map(x => x | 0) : [])], racks: Number.isInteger(m.c) ? m.c : -1, conf });
+            if (conf) carriers.set(id, { at: Date.now(), masks: [m.q | 0, ...(Array.isArray(m.h) ? m.h.slice(0, 8).map(x => x | 0) : [])], racks: Number.isInteger(m.c) ? m.c : -1, conf });
             if (m.f) receiveShots(id, data, m.f, conf ? conf.weapons.find(w => !w.bomb).missile : "agm");
             if (m.d) receiveBombs(id, data, m.d);
         }
@@ -1023,7 +1062,7 @@
             box: el("div", { style: css + "left:16px;top:60px;width:250px;padding:10px 12px;background:rgba(11,27,32,.88);border:1px solid #1d4a4c;border-radius:6px;font-size:14px;line-height:1.7;" }),
             title: el("div", { style: "font-weight:600;" }),
             name: el("div", { style: "font-size:17px;font-weight:600;overflow-wrap:anywhere;" }),
-            rows: ["方位", "距離", "高度", "速度", "仰角", "発射機"].map(k => { const d = line(), val = el("span"); d.append(el("span", { textContent: k, style: "color:#4fb8dc;" }), val); return { d, val }; }),
+            rows: ["方位", "距離", "高度", "速度", "仰角", "発射機", "アドオン"].map(k => { const d = line(), val = el("span"); d.append(el("span", { textContent: k, style: "color:#4fb8dc;" }), val); return { d, val }; }),
             mark: el("div", { style: css + "display:none;transform:translate(-50%,-22px);text-align:center;font-size:13px;font-weight:600;color:#f5a92e;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap;" }),
             markText: el("div"),
             arm: el("div", { style: "display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1d4a4c;" }),
@@ -1761,8 +1800,32 @@
         return { center: Math.hypot(q.x - w / 2, q.y - h / 2), x: r.left + q.x * r.width / w, y: r.top + q.y * r.height / h };
     }
 
+    // key = "nav"(航法ポッド) / "aimPod"(照準ポッド)。それを付けられる機体なのに、付けていなければ true
+    function lacks(key) {
+        if (!strike || strike.def !== geofs.aircraft.instance.definition) return false;
+        const k = strike.conf.weapons.findIndex(w => w[key]);
+        return k >= 0 && !carried(k).some(Boolean);
+    }
+    const NO_AIM = "照準ポッドがないためロックできません", NO_NAV = "航法ポッドがないため、オートパイロットは使えません";
+    function tellNoNav() {
+        say(NO_NAV);
+        try { ui.notification.show(NO_NAV); } catch (e) { /* 通知欄が未準備 */ }
+    }
+    // 航法ポッドが無い間は、オートパイロットを入れられないようにし、入っていたら切る
+    function guardAutopilot() {
+        const ap = geofs.autopilot;
+        if (!ap || !ap.turnOn) return;
+        if (!ap.turnOn.t11) {
+            const orig = ap.turnOn;
+            ap.turnOn = function () { if (lacks("nav")) { tellNoNav(); return; } return orig.apply(this, arguments); };
+            ap.turnOn.t11 = true;
+        }
+        if (ap.on && lacks("nav")) { ap.turnOff(); tellNoNav(); }
+    }
+
     // ロックできる相手を探す。list = 画面に写っている相手（ロック中の相手は写っていなくても入れる）, best = U でロックする相手
     function findCandidates(own) {
+        if (lacks("aimPod")) return { list: [], best: null, why: NO_AIM };
         const list = [], air = !!weapon().air, what = air ? "航空機" : "地上車両";
         let best = null, near = Infinity, seen = false, old = false;
         for (const [id, info] of members) {
@@ -1795,6 +1858,7 @@
     }
 
     function lockOn(t) {
+        if (lacks("aimPod")) { say(NO_AIM); return; }
         const failed = lockFail(t.id);
         if (failed) { say(failed); return; }            // ほかの相手をロック中なら、そのロックは残る
         strike.lock = t; strike.pick = null; shotText = null;
@@ -1860,15 +1924,23 @@
     const weapon = () => strike.conf.weapons[strike.sel];
     const carried = (k) => strike.conf.weapons[k].mounts.map(m => !m.pylon || strike.load[m.pylon - 1] === k);          // 付けているか
     const armed = (k = strike.sel) => { const on = carried(k); return strike.loaded[k].map((x, i) => x && on[i]); };     // 今使えるか
-    const rackBits = () => (strike.conf.weapons[0].racks || []).reduce((n, x) => n | (strike.load[x.pylon - 1] === 0 ? 1 << x.bit : 0), 0);
+    const rackBits = () => strike.conf.weapons.reduce((n, w, k) => (w.racks || []).reduce((m, x) => m | (strike.load[x.pylon - 1] === k ? 1 << x.bit : 0), n), 0);
+    const usable = (w, k) => !w.store && carried(k).some(Boolean);      // 積んでいて、撃てる兵装か
+    // パイロン a と b（1から）に付けた弾どうしがぶつかるか。増槽は細いので、隣の爆弾とは当たらない
+    const clashes = (conf, load, a, b) => [a, b].every(n => load[n - 1] >= 0 && !conf.weapons[load[n - 1]].store);
     const fits = (conf, i) => conf.weapons.map((w, k) => w.mounts.some(m => m.pylon === i + 1) ? k : -1).filter(k => k >= 0);   // パイロン i に付けられる兵装
-    const loadKey = (conf) => "t11-load-" + conf.id;
+    const loadKey = (conf) => "t11-load-" + conf.id + (conf.added ? "-2" : "");
     function readLoad(conf) {
         if (!conf.load) return null;
+        const saved = (key) => {
+            const x = JSON.parse(localStorage.getItem(key) || "null");
+            return Array.isArray(x) && x.length === conf.load.length && x.every((k, i) => k === -1 || fits(conf, i).includes(k))
+                && !(conf.clash || []).some(([a, b]) => clashes(conf, x, a, b)) ? x : null;
+        };
         try {
-            const x = JSON.parse(localStorage.getItem(loadKey(conf)) || "null");
-            if (Array.isArray(x) && x.length === conf.load.length && x.every((k, i) => k === -1 || fits(conf, i).includes(k))
-                && !(conf.clash || []).some(([a, b]) => x[a - 1] >= 0 && x[b - 1] >= 0)) return x;
+            const now = saved(loadKey(conf)), old = !now && conf.added && saved("t11-load-" + conf.id);
+            if (now) return now;
+            if (old) return old.map((k, i) => conf.added[i + 1] === undefined ? k : conf.added[i + 1]);
         } catch (e) { /* 保存領域が使えない・中身が壊れている */ }
         return conf.load.slice();
     }
@@ -1876,7 +1948,7 @@
         if (!strike || !strike.load) return;
         strike.load = load;
         try { localStorage.setItem(loadKey(strike.conf), JSON.stringify(load)); } catch (e) { /* 保存できなくても、今回は使える */ }
-        if (!carried(strike.sel).some(Boolean)) strike.sel = Math.max(0, strike.conf.weapons.findIndex((w, k) => carried(k).some(Boolean)));
+        if (!usable(weapon(), strike.sel)) strike.sel = Math.max(0, strike.conf.weapons.findIndex(usable));
         updateStrike(geofs.aircraft.instance);
         updateOwnPods(geofs.aircraft.instance);
     }
@@ -1884,14 +1956,14 @@
     function turnPylon(i) {
         const conf = strike.conf, list = [...fits(conf, i), -1], load = strike.load.slice();
         load[i] = list[(list.indexOf(load[i]) + 1) % list.length];
-        const hit = load[i] < 0 ? [] : (conf.clash || []).filter(p => p.includes(i + 1)).map(p => p[0] === i + 1 ? p[1] : p[0]).filter(n => load[n - 1] >= 0);
+        const hit = load[i] < 0 ? [] : (conf.clash || []).filter(p => p.includes(i + 1)).map(p => p[0] === i + 1 ? p[1] : p[0]).filter(n => clashes(conf, load, i + 1, n));
         hit.forEach(n => { load[n - 1] = -1; });
         if (hit.length) say("ぶつかるため、パイロン" + hit.join("と") + "を外しました");
         setLoad(load);
     }
     const nextWeapon = () => {
         const n = strike.conf.weapons.length;
-        for (let j = 1; j < n; j++) { const k = (strike.sel + j) % n; if (carried(k).some(Boolean)) return k; }
+        for (let j = 1; j < n; j++) { const k = (strike.sel + j) % n; if (usable(strike.conf.weapons[k], k)) return k; }
         return -1;
     };
     function switchWeapon() {
@@ -1943,18 +2015,19 @@
                 return { b, what, num };
             });
             u.row.replaceChildren(...u.cells.map(x => x.b));
-            const only = (w, n) => u.mk(w.label + "だけ", () => setLoad(conf.load.map((_, i) => fits(conf, i).includes(n) ? n : -1)));
-            u.sets.replaceChildren(u.mk("標準", () => setLoad(conf.load.slice())), ...conf.weapons.map(only), u.mk("全部外す", () => setLoad(conf.load.map(() => -1))));
+            const pod = (k) => k >= 0 && (conf.weapons[k].nav || conf.weapons[k].aimPod);
+            const only = (w, n) => u.mk(w.label + "だけ", () => setLoad(conf.load.map((k, i) => pod(k) ? k : fits(conf, i).includes(n) ? n : -1)));       // ポッドは残す
+            u.sets.replaceChildren(u.mk("標準", () => setLoad(conf.load.slice())), ...conf.weapons.map((w, n) => pod(n) ? "" : only(w, n)).filter(Boolean), u.mk("全部外す", () => setLoad(conf.load.map(() => -1))));
         }
         const ready = conf.weapons.map((w, n) => armed(n));
         u.cells.forEach((x, i) => {
             const n = strike.load[i], on = n >= 0, w = on && conf.weapons[n];
             const left = on ? w.mounts.filter((m, j) => m.pylon === i + 1 && ready[n][j]).length : 0;
             x.what.textContent = on ? w.short : "-";
-            x.num.textContent = on ? "×" + left : "\u00a0";
-            x.b.title = "パイロン" + (i + 1) + ": " + (on ? w.label + " 残り" + left : "なし") + "（付けられるもの: " + fits(conf, i).map(q => conf.weapons[q].label).join(" / ") + "）";
-            x.b.style.borderColor = on ? [COL.green, COL.orange, COL.cyan][n % 3] : "#1d4a4c";
-            x.b.style.background = on ? [COL.on, "#3a2a12", "#12303f"][n % 3] : COL.bg;
+            x.num.textContent = on && !w.store ? "×" + left : "\u00a0";
+            x.b.title = "パイロン" + (i + 1) + ": " + (on ? w.label + (w.store ? "" : " 残り" + left) : "なし") + "（付けられるもの: " + fits(conf, i).map(q => conf.weapons[q].label).join(" / ") + "）";
+            x.b.style.borderColor = on ? [COL.green, COL.orange, COL.cyan, COL.pick, "#9fb3b5", "#c79bff", "#c79bff"][n % 7] : "#1d4a4c";
+            x.b.style.background = on ? [COL.on, "#3a2a12", "#12303f", "#3a3710", "#26343a", "#2c2140", "#2c2140"][n % 7] : COL.bg;
             x.b.style.color = on ? COL.text : COL.faint;
         });
     }
@@ -2259,7 +2332,7 @@
             if (km < 5 && frameOf(m)) list.push({ id, x, m, km });
         }
         list.sort((a, b) => a.km - b.km).slice(0, 4).forEach(q => q.x.conf.weapons.forEach((w, k) => {
-            if (!k || q.x.masks[k]) wantPod(q.id + ":" + k, w, q.m, q.x.masks[k] | 0, q.x.racks);
+            if (!k || q.x.masks[k] || (q.x.racks > 0 && (w.racks || []).some(x => q.x.racks >> x.bit & 1))) wantPod(q.id + ":" + k, w, q.m, q.x.masks[k] | 0, q.x.racks);
         }));
         for (const [id, p] of pods) if (performance.now() - p.at > 600) dropPod(id);
     }
@@ -2299,7 +2372,7 @@
         const now = performance.now(), own = ac.llaLocation;
         if (!strike || strike.def !== ac.definition) {
             strike = { def: ac.definition, conf, load: readLoad(conf), sel: 0, loaded: conf.weapons.map(w => w.mounts.map(() => true)), reloadAt: conf.weapons.map(() => 0), ground: null, lock: null, cand: null, pick: null, list: [], numbers: new Map(), lastShot: -1e9 };
-            strike.sel = Math.max(0, conf.weapons.findIndex((w, k) => carried(k).some(Boolean)));
+            strike.sel = Math.max(0, conf.weapons.findIndex(usable));
         }
         if (!hud) buildHud();
         startMissileLoop();
@@ -2311,6 +2384,7 @@
             else if (!armed(k).some(Boolean)) at[k] = now + (w.air ? MISSILE : AGM).reloadSec * 1000;
         });
         if (strike.lock && !weapon().gps && strike.lock.air !== !!weapon().air) strike.lock = null;       // 対空と対地を切り替えた
+        if (strike.lock && lacks("aimPod")) { strike.lock = null; say("照準ポッドを外したため、ロックが外れました"); }
         if (strike.lock) {
             const t = damage ? null : lockable(strike.lock.id, own, strike.lock.air), info = members.get(strike.lock.id);
             if (!t) say(damage ? "被弾しました" : info && info.burn ? "目標は炎上しています" : "ロックが外れました");
@@ -2320,9 +2394,9 @@
         strike.list = found.list;
         strike.cand = strike.lock || gps ? null : found.best;
         const t = hudTarget = damage ? null : target();
+        const asSam = samTurn();
         outgoing = Object.assign({ v: 1, x: 1, e: +HIT_EFFECT, k: "a", a: t && !gps ? t.id : "", q: maskOf(armed(0)) },
-            strike.load ? { c: rackBits(), h: conf.weapons.slice(1).map((w, k) => maskOf(armed(k + 1))) } : null, shotsToSend(),
-            recentShots.some(x => x.asSam) ? { k: "s", z: "a" } : null);
+            strike.load ? { c: rackBits(), h: conf.weapons.slice(1).map((w, k) => maskOf(armed(k + 1))) } : null, shotsToSend(asSam), asSam ? { k: "s", z: "a" } : null);
         if (weapon().bomb) {        // 落ちる所の高度: 目標の高度。目標が無ければ地形
             const aim = t || strike.cand, sol = !aim && solveDrop(ac, strike.ground === null ? terrainAt(own[0], own[1]) : strike.ground), at = sol ? toLla(sol.path.land) : own;
             strike.ground = aim ? Math.round(aim.p[2]) : terrainAt(at[0], at[1]);
@@ -2332,7 +2406,7 @@
         hud.title.textContent = weapon().label + (gps ? (t ? " 照準中" : " 照準なし") : t ? " ロック中" : " ロックなし");
         hud.title.style.color = t ? COL.foe : COL.orange;
         hud.name.style.display = t ? "" : "none";
-        hud.rows.forEach((x, i) => { x.d.style.display = t && i < 5 ? "flex" : "none"; });
+        hud.rows.forEach((x, i) => { x.d.style.display = t && i !== 5 && !(gps && i === 6) ? "flex" : "none"; });
         hud.armRelease.style.display = t ? "" : "none";
         showList(ac);
         showLoadout();
@@ -2353,7 +2427,7 @@
         else if (fly.length) msg = "飛翔中 " + fly.length + "発 / 目標まで " + (Math.min(...fly.map(m => m.dist)) / 1000).toFixed(1) + "km";
         else if (!all) msg = weapon().label + " を積んでいません";
         else if (!left) msg = "再装填中 " + Math.max(1, reloadAt ? Math.ceil((reloadAt - now) / 1000) : (weapon().air ? MISSILE : AGM).reloadSec) + "秒";
-        else msg = gps ? (t ? "照準中" : gpsList.length ? "座標を選んでください" : "座標が登録されていません") : t ? (bomb ? "ロック中" : "発射できます") : strike.cand ? "ロックできます" : (weapon().air ? "航空機" : "地上車両") + "を画面に入れてください";
+        else msg = gps ? (t ? "照準中" : gpsList.length ? "座標を選んでください" : "座標が登録されていません") : t ? (bomb ? "ロック中" : "発射できます") : strike.cand ? "ロックできます" : lacks("aimPod") ? NO_AIM : (weapon().air ? "航空機" : "地上車両") + "を画面に入れてください";
         hud.arm.style.display = "";
         hud.armCount.textContent = "残り " + left + " / " + all + "発";
         hud.armText.textContent = msg; hud.armText.style.color = color;
@@ -2438,11 +2512,15 @@
         } });
     }
 
-    function shotsToSend() {
-        while (recentShots.length && recentShots[0].until < Date.now()) recentShots.shift();
-        const f = recentShots.filter(x => x.f).slice(-4).map(x => x.f), d = recentShots.filter(x => x.d).slice(-4).map(x => x.d);
+    // sam: true なら、古い版の相手へ SAM の形で知らせる分(asSam)だけ
+    function shotsToSend(sam) {
+        for (let i = recentShots.length - 1; i >= 0; i--) if (recentShots[i].until < Date.now()) recentShots.splice(i, 1);
+        const list = sam ? recentShots.filter(x => x.asSam) : recentShots;
+        const f = list.filter(x => x.f).slice(-4).map(x => x.f), d = list.filter(x => x.d).slice(-4).map(x => x.d);
         return Object.assign({}, f.length ? { f } : null, d.length ? { d } : null);
     }
+    // 今、SAM の形で送る番か。古い版は SAM の形だと爆弾を受け取らず、対地ミサイルを SAM の弾と間違えるので、ほかにも知らせる弾がある時は1.5秒ごとに交互に送る
+    const samTurn = () => recentShots.some(x => x.asSam && x.until >= Date.now()) && (Math.floor(Date.now() / 1500) % 2 === 0 || !recentShots.some(x => !x.asSam && x.until >= Date.now()));
 
     function updateArms(now) {
         const car = missileCar();
@@ -2702,10 +2780,12 @@
         const turn = ((rel.brg - ac.htr[0] + 540) % 360 + 360) % 360 - 180;
         const side = Math.abs(turn) < 3 ? "正面" : (turn > 0 ? "右 " : "左 ") + Math.abs(Math.round(turn)) + "°";
         const up = Math.atan2(alt - own[2] - rel.km * rel.km / 12.742, rel.km * 1000) / rad;
+        const ver = versionOf(t.id);
         const values = [pad(Math.round(rel.brg) % 360, 3) + "°（" + side + "）", rel.km.toFixed(1) + " km",
-            Math.round(alt * 3.28084).toLocaleString() + " ft", Math.round(t.kt) + " kt", up.toFixed(1) + "°", aimText || "-"];
+            Math.round(alt * 3.28084).toLocaleString() + " ft", Math.round(t.kt) + " kt", up.toFixed(1) + "°", aimText || "-", ver.text];
         hud.name.textContent = t.name + (t.aircraft ? " / " + t.aircraft : "");
         hud.rows.forEach((x, i) => { x.val.textContent = values[i]; });
+        hud.rows[6].val.style.color = ver.color;
         hud.markText.textContent = t.name + "  " + rel.km.toFixed(1) + "km";
     }
 
@@ -2827,7 +2907,7 @@
             else {
                 const p = currentPosition(u), rel = p && relative(own, p.lat, p.lon);
                 target.textContent = userName(u) + " / " + aircraftName(u) + (rel ? " - 方位 " + pad(Math.round(rel.brg) % 360, 3) + "°、" + rel.km.toFixed(1) + "km、"
-                    + Math.round(p.alt * 3.28084).toLocaleString() + "ft、" + Math.round(p.kt) + "kt" : "") + (tracks.has(selected) ? "" : "（探知していません）");
+                    + Math.round(p.alt * 3.28084).toLocaleString() + "ft、" + Math.round(p.kt) + "kt" : "") + "、アドオン " + versionOf(selected).text + (tracks.has(selected) ? "" : "（探知していません）");
             }
             sams.replaceChildren(...(cars.length ? cars.map(c => el("div", {
                 textContent: userName(c.user) + " / " + aircraftName(c.user) + "（" + c.km.toFixed(1) + "km）: "
@@ -2887,10 +2967,11 @@
         try {
             if (!window.geofs || !window.multiplayer || !geofs.animation) return;
             if (!(geofs.aircraft && geofs.aircraft.instance && geofs.aircraft.instance.llaLocation)) return;
-            if (!started) { started = true; notify("v2.25 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
+            if (!started) { started = true; notify("v2.29 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
             hookUpdates();
             try { updateWarning(performance.now()); } catch (e) { if (!warnFailed) { warnFailed = true; console.error("[Type11 Live Radar] 警報", e); } }
             hookSend();
+            guardAutopilot();
             updatePods();
 
             const v = getVehicle();
