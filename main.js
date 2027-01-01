@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         GeoFS Type11 Radar Track - Live Radar
-// @version      2.21
+// @version      2.22
 // @description  Type11 Radar Track の後部レーダー席の画面に、実際に飛んでいる他プレイヤーの位置を映す。検索して選んだ機体の情報を、近くにいる同じアドオン入りの SAM Car / SAM Track へ送る。発射機は受信した目標の方向へ自動で向き、このアドオンを入れている人だけを狙ってミサイルを1発ずつ撃てる。命中された人は、やり直すまで自分の機体のエンジンと操縦が止まる（設定 HIT_EFFECT で無効にできる）。狙われた人にはロックオン警報とミサイル接近警報が出る（Extra Vehicles Add-on Loader と一緒に使う）
 // @match        https://geo-fs.com/geofs.php*
 // @match        https://*.geo-fs.com/geofs.php*
@@ -201,10 +201,10 @@
     const isAgm = (kind) => kind !== "sam" && !isAir(kind);        // 対地兵装か（SAM_LIST のミサイルは "sam"）
     const BOMB_REV = { gbu10: 218, gbu31: 219 };       // 爆弾の種類と、それが効く相手のアドオンの版
     const isBomb = (kind) => kind in BOMB_REV;
-    const NEED_REV = Object.assign({ aim120: 221 }, BOMB_REV);      // 相手に効くために必要な、相手のアドオンの版
+    const AIR_REV = 221;        // AIM-120 を知っている版。これより古い相手には、SAM のミサイルとして知らせる（命中すると同じようにエンジンと操縦が止まる）
     const nounOf = (kind) => isBomb(kind) ? "爆弾" : "ミサイル";
     const BLAST_REV = 220;      // 狙った相手以外や、離れた車両への被害が効く版
-    const REV = 221;            // 通信で知らせる、このアドオンの版
+    const REV = 222;            // 通信で知らせる、このアドオンの版
     // maxKm = ロックできる距離, maxSec = 飛べる時間, reloadSec = 全弾撃った後の再装填の時間, flare = フレアでそらせるか
     const AGM = { maxKm: 10, maxSec: 60, reloadSec: 20, flare: false };
     // 車輪があって翼が無い機体は、自動で地上車両とみなす。それで見分けられない車両のIDをここに足す（例: "1234"）
@@ -774,7 +774,7 @@
     function diagnose() {
         const out = [], put = (k, f) => { let x; try { x = f(); } catch (e) { x = "エラー: " + e.message; } out.push(k + ": " + x); };
         const ac = geofs.aircraft.instance;
-        put("アドオン", () => "2.21" + " 被弾の影響=" + HIT_EFFECT);
+        put("アドオン", () => "2.22" + " 被弾の影響=" + HIT_EFFECT);
         put("GeoFS", () => geofs.version + " / Cesium " + Cesium.VERSION + " / " + location.host + location.pathname + location.search);
         put("ブラウザ", () => navigator.userAgent);
         put("機体", () => ac.aircraftRecord.name + " / ID " + ac.aircraftRecord.id + " / " + ac.fullPath);
@@ -828,7 +828,8 @@
      *    レーダー車: { v:1, k:"r", t:{ i:ID, n:名前, a:機体名, p:[緯度,経度,高度m], w:[毎ミリ秒の変化], s:速度kt, m:時刻 } }
      *    SAM       : { v:1, k:"s", a:受信中の目標ID, f:[発射の情報] }
      *    搭載機    : { v:1, k:"a", a:ロックした相手のID, q:残っているミサイル(ビット), h:[2種類目からの兵装の残り], c:付いているラック(ビット), f:[発射の情報], d:[投下の情報] }
-     *                AIM-120 の発射の情報には s:(切り離した時の速さ m/s) も付く
+     *                AIM-120 の発射の情報には k:"aim120" と s:(切り離した時の速さ m/s) も付く。
+     *                2.20以前の相手を撃った直後だけ、k を "s"（SAM）にして z:"a"（本当は搭載機）を付ける。古い版は "a" の AIM-120 を受け付けないため
      *    その他    : { v:1, k:"p" }
      *  r = このアドオンの版(2.18以降), g:1 = 地上車両に乗っている(2.12以降), b:1 = 炎上している
      *  どれにも x:1 と e:(命中の影響を受ける設定なら1) が付く。x は「このアドオン(2.5以降)を入れている」という印で、ミサイルはこの印がある相手にしか撃てない
@@ -876,6 +877,7 @@
         const m = data && data.st && data.st.t11, id = String(user.id);
         if ((!m || m.v !== 1) && fromMap) return;
         if (!m || m.v !== 1) { samCars.delete(id); radars.delete(id); members.delete(id); lockers.delete(id); carriers.delete(id); return; }
+        if (m.k === "s" && m.z === "a") m.k = "a";              // 古い版の相手に合わせて SAM の形で送ってきた搭載機
         const fresh = !(linkTimes.get(user) >= data.ti);        // 古いデータの再受信では変えない
         if (fresh) { linkTimes.set(user, data.ti); noteLock(id, m); receiveFlare(id, m); }
         if (m.x === 1) {
@@ -1369,7 +1371,7 @@
         if (!takesHit(m.target.id) || tooOld(m.target.id, m.kind)) return "（相手は影響を受けない設定か古い版）";
         return isAgm(m.kind) ? "（炎上・行動不能）" : "（エンジン停止・操縦不能）";
     }
-    const tooOld = (id, kind) => (members.get(String(id)) || {}).rev < NEED_REV[kind];       // 決まりの無い種類では false
+    const tooOld = (id, kind) => (members.get(String(id)) || {}).rev < BOMB_REV[kind];       // 決まりの無い種類では false
 
     function finishMissile(m, hit, pos) {
         m.done = true;
@@ -1399,9 +1401,11 @@
     const seenShots = new Set();
     function receiveShots(id, data, list, kind) {
         if (!Array.isArray(list) || !window.geofs || !geofs.aircraft || !geofs.aircraft.instance) return;
+        const usual = kind;
         for (const f of list.slice(0, 4)) {
             const key = id + ":" + (f && f.n);
             if (!f || !isFinite(f.n) || seenShots.has(key)) continue;
+            kind = f.k === "aim120" ? f.k : usual;
             if (!numbers(f.o, 3) || !numbers(f.d, 2) || !numbers(f.p, 3) || !numbers(f.w, 3) || !isFinite(f.m)) continue;
             // 空対空ミサイルは遠くから撃たれ、知らせが10秒ほど遅れることがあるので、その間に母機が進んだ分を許す
             const air = isAir(kind), gone = air ? clamp((data.ti - f.m) / 1000, 0, 12) : 0;
@@ -1947,7 +1951,7 @@
         d.style.display = on ? "" : "none";
         if (!on) return;
         let text, color = COL.orange;
-        if (old) text = "相手のアドオンが古いため、当たっても影響がありません（" + (NEED_REV[weapon().missile] / 100).toFixed(2) + "以降が必要）";
+        if (old) text = "相手のアドオンが古いため、当たっても影響がありません（" + (BOMB_REV[weapon().missile] / 100).toFixed(2) + "以降が必要）";
         else if (!armed().some(Boolean)) text = "";
         else if (!sol) text = "高度か速度が足りないため、投下できません";
         else if (sol.path.gps) {
@@ -2130,7 +2134,7 @@
         if (air) shot.v0 = out.v0;
 
         const c = Cesium.Cartographic.fromCartesian(cart(pos)), lat = c.latitude / rad, lon = c.longitude / rad, d = enuAxes(lat, lon).map(k => V3m.dot(k, out.dir));
-        recentShots.push({ until: Date.now() + (air ? 11000 : 5000), f: Object.assign(air ? { s: out.v0 } : {}, {
+        recentShots.push({ until: Date.now() + (air ? 11000 : 5000), asSam: air && !((members.get(t.id) || {}).rev >= AIR_REV), f: Object.assign(air ? { k: weapon().missile, s: out.v0 } : {}, {
             n: +(shot.key = String(++shotNo)), i: t.id, m: Math.round(multiplayer.getServerTime()), o: [+lat.toFixed(7), +lon.toFixed(7), +c.height.toFixed(1)],
             d: [+(Math.atan2(d[0], d[1]) / rad).toFixed(1), +(Math.asin(clamp(d[2], -1, 1)) / rad).toFixed(1)],
             p: [+t.p[0].toFixed(6), +t.p[1].toFixed(6), Math.round(t.p[2])], w: t.w
@@ -2267,7 +2271,8 @@
         strike.cand = strike.lock || gps ? null : found.best;
         const t = hudTarget = damage ? null : target();
         outgoing = Object.assign({ v: 1, x: 1, e: +HIT_EFFECT, k: "a", a: t && !gps ? t.id : "", q: maskOf(armed(0)) },
-            strike.load ? { c: rackBits(), h: conf.weapons.slice(1).map((w, k) => maskOf(armed(k + 1))) } : null, shotsToSend());
+            strike.load ? { c: rackBits(), h: conf.weapons.slice(1).map((w, k) => maskOf(armed(k + 1))) } : null, shotsToSend(),
+            recentShots.some(x => x.asSam) ? { k: "s", z: "a" } : null);
         if (weapon().bomb) {        // 落ちる所の高度: 目標の高度。目標が無ければ地形
             const aim = t || strike.cand, sol = !aim && solveDrop(ac, strike.ground === null ? terrainAt(own[0], own[1]) : strike.ground), at = sol ? toLla(sol.path.land) : own;
             strike.ground = aim ? Math.round(aim.p[2]) : terrainAt(at[0], at[1]);
@@ -2822,7 +2827,7 @@
         try {
             if (!window.geofs || !window.multiplayer || !geofs.animation) return;
             if (!(geofs.aircraft && geofs.aircraft.instance && geofs.aircraft.instance.llaLocation)) return;
-            if (!started) { started = true; notify("v2.21 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
+            if (!started) { started = true; notify("v2.22 起動。" + (HIT_EFFECT ? "ミサイルが命中すると、やり直すまでエンジンと操縦が止まります（設定 HIT_EFFECT で無効にできます）" : "ミサイルの影響を受けない設定です")); }
             hookUpdates();
             try { updateWarning(performance.now()); } catch (e) { if (!warnFailed) { warnFailed = true; console.error("[Type11 Live Radar] 警報", e); } }
             hookSend();
